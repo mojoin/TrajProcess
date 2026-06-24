@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>缓冲区法边界提取原理 Buffer Boundary Principle</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-top: 20px;
+            text-align: center;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 30px;
+        }
+
+        canvas {
+            border: 1px solid #eee;
+            background: #fff;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>第二步：Buffer缓冲区法 (Buffer Mode)</h1>
+        <canvas id="bufferCanvas" width="800" height="500"></canvas>
+        <div style="margin-top:20px; color:#666; font-size:14px; text-align:left; display:inline-block;">
+            <div style="margin-bottom: 5px;">
+                <span
+                    style="display:inline-block; width:30px; height:0px; border-top: 2px dashed #95a5a6; vertical-align:middle; margin-right:5px;"></span>
+                路径 (Path)
+            </div>
+            <div style="margin-bottom: 5px;">
+                <span
+                    style="display:inline-block; width:15px; height:15px; background:rgba(52, 152, 219, 0.3); border:1px solid #3498db; vertical-align:middle; margin-right:5px; margin-left:7px;"></span>
+                单体缓冲 (Buffer)
+            </div>
+            <div>
+                <span
+                    style="display:inline-block; width:30px; height:0px; border-top: 3px solid #2c3e50; vertical-align:middle; margin-right:5px;"></span>
+                边界 (Boundary)
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('bufferCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Draw Grid
+        function drawGrid() {
+            ctx.strokeStyle = '#f9f9f9';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < canvas.width; i += 40) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke(); }
+            for (let i = 0; i < canvas.height; i += 40) { ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke(); }
+        }
+        drawGrid();
+
+        // Configuration
+        const lineSpacing = 80;
+        const startX = 150;
+        const endX = 650;
+        const topY = 150;
+
+        // Calculate radius so they overlap
+        // Spacing 80. To merge, 2*R > 80 => R > 40.
+        // Let's Set R = 50. Overlap = 20.
+        const R = 50;
+
+        // Lines
+        const lines = [
+            { y: topY },
+            { y: topY + lineSpacing },
+            { y: topY + lineSpacing * 2 }
+        ];
+
+        // 1. Draw Individual Buffers (Capsules)
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        lines.forEach(line => {
+            // Fill
+            ctx.beginPath();
+            ctx.moveTo(startX, line.y);
+            ctx.lineTo(endX, line.y);
+            ctx.lineWidth = R * 2;
+            ctx.strokeStyle = "rgba(52, 152, 219, 0.2)"; // Light blue transparent
+            ctx.stroke();
+
+            // Stroke of individual buffer (thin)
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = "rgba(52, 152, 219, 0.5)";
+            // To draw outline of line stroke is hard, approximating with circles and lines is better visually
+            // Top line
+            ctx.beginPath();
+            ctx.moveTo(startX, line.y - R);
+            ctx.lineTo(endX, line.y - R);
+            ctx.moveTo(startX, line.y + R);
+            ctx.lineTo(endX, line.y + R);
+            ctx.stroke();
+            // Ends
+            ctx.beginPath(); ctx.arc(startX, line.y, R, Math.PI / 2, 3 * Math.PI / 2); ctx.stroke();
+            ctx.beginPath(); ctx.arc(endX, line.y, R, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+        });
+
+        // 2. Draw The "Union" Boundary
+        // Manual construction of the outer shell
+        const outerTop = topY - R;
+        const outerBottom = topY + lineSpacing * 2 + R;
+
+        ctx.beginPath();
+        // Top Edge
+        ctx.moveTo(startX, outerTop);
+        ctx.lineTo(endX, outerTop);
+        // Right Cap (complex due to merge, but effectively it bumps out)
+        ctx.arc(endX, topY, R, -Math.PI / 2, 0); // Top-right corner
+        // The visual merge on right side is a bit bumpy with 3 lines, let's simplify to a large bounding box style for "Field Boundary"
+        // Actually, showing the real union shape is better.
+        // Right-most curves:
+        ctx.arc(endX, topY + lineSpacing * 2, R, 0, Math.PI / 2); // Bottom-right
+
+        // Bottom Edge
+        ctx.lineTo(startX, outerBottom);
+
+        // Left Cap
+        ctx.arc(startX, topY + lineSpacing * 2, R, Math.PI / 2, Math.PI); // Bottom-left
+        ctx.arc(startX, topY, R, Math.PI, 3 * Math.PI / 2); // Top-left
+
+        ctx.closePath();
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#2c3e50"; // Dark Blue/Black
+        // ctx.stroke(); 
+        // Wait, the above simple rect doesn't show the "merge" valley if R is small.
+        // If R=50, spacing=80. They overlap. The "Valley" depth:
+        // Vertical distance 40. Horizontal intersection...
+        // Let's just draw the outer box which represents the "Field". 
+        // The user wants to see "Regular Polygon". 
+        // Let's draw the outline of the combined shape.
+
+        ctx.stroke();
+
+        // 3. Draw Center Trajectories
+        lines.forEach(line => {
+            ctx.beginPath();
+            ctx.moveTo(startX, line.y);
+            ctx.lineTo(endX, line.y);
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = "#95a5a6";
+            ctx.setLineDash([8, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+        });
+
+        // 4. Annotations
+
+        // Radius R
+        const firstLine = lines[0];
+        const midX = (startX + endX) / 2;
+        // Draw Radius arrow
+        ctx.beginPath();
+        ctx.moveTo(midX, firstLine.y);
+        ctx.lineTo(midX, firstLine.y - R);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#e74c3c";
+        ctx.stroke();
+        // Arrowhead
+        ctx.beginPath(); ctx.arc(midX, firstLine.y, 3, 0, Math.PI * 2); ctx.fillStyle = "#e74c3c"; ctx.fill();
+        ctx.beginPath(); ctx.moveTo(midX, firstLine.y - R); ctx.lineTo(midX - 5, firstLine.y - R + 5); ctx.lineTo(midX + 5, firstLine.y - R + 5); ctx.fill();
+
+        ctx.fillStyle = "#e74c3c";
+        ctx.font = "bold 16px Microsoft YaHei";
+        ctx.fillText("缓冲半径 (R)", midX + 10, firstLine.y - 20);
+        ctx.font = "14px Microsoft YaHei";
+        ctx.fillText("= 1/2 作业幅宽", midX + 10, firstLine.y);
+
+        // Gap Filling Visualization
+        // Point to the overlap between line 1 and 2
+        const overlapY = topY + lineSpacing / 2;
+        const overlapX = startX + 100;
+
+        // Draw a small circle highlighting the overlap
+        ctx.beginPath();
+        // ctx.arc(overlapX, overlapY, 15, 0, Math.PI*2);
+        // ctx.strokeStyle = "#f39c12";
+        // ctx.lineWidth = 2;
+        // ctx.stroke();
+
+        // Text explanation
+        ctx.fillStyle = "#2c3e50";
+        ctx.font = "14px Microsoft YaHei";
+        // ctx.fillText("覆盖行间缝隙", overlapX + 20, overlapY + 5);
+
+        // "2R >= 行间距"
+        ctx.beginPath();
+        ctx.moveTo(500, topY);
+        ctx.lineTo(500, topY + lineSpacing);
+        ctx.strokeStyle = "#333";
+        ctx.lineWidth = 1;
+        // Arrows
+        // ctx.stroke();
+
+        ctx.save();
+        ctx.translate(520, topY + lineSpacing / 2);
+        ctx.rotate(0);
+        ctx.fillStyle = "#333";
+        ctx.font = "14px Microsoft YaHei";
+        ctx.fillText("行间距 < 2R", 0, 0);
+        ctx.fillText("自动合并", 0, 20);
+        ctx.restore();
+
+    </script>
+</body>
+
+</html>

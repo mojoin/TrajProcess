@@ -1,0 +1,26 @@
+@"
+# Third-party libraries
+3rd/
+
+# Build output
+build/
+x64/
+*.o
+*.obj
+*.lib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+
+# Visual Studio
+.vs/
+*.suo
+*.user
+*.ncb
+*.sdf
+*.opensdf
+*.VC.db
+*.VC.opendb
+"@ | Out-File -Encoding utf8 .gitignore

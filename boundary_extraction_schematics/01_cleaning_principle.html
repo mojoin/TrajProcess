@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>轨迹清洗原理 Trajectory Cleaning Principle</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f5f5f5;
+        }
+
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-top: 20px;
+            text-align: center;
+        }
+
+        h1 {
+            color: #333;
+            margin-bottom: 40px;
+            /* Increased margin */
+            font-weight: bold;
+        }
+
+        canvas {
+            border: 1px solid #eee;
+            background: #fff;
+        }
+
+        .legend {
+            margin-top: 20px;
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            /* Increased gap */
+            font-size: 14px;
+            color: #555;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>轨迹数据清洗 (Trajectory Cleaning)</h1>
+        <canvas id="cleaningCanvas" width="800" height="650"></canvas>
+
+        <div class="legend">
+            <div class="legend-item">
+                <div class="dot" style="background: #7f8c8d;"></div>
+                <span>原始点 (Raw)</span>
+            </div>
+            <div class="legend-item">
+                <div class="dot" style="background: #e74c3c;"></div>
+                <span>噪声 (Noise)</span>
+            </div>
+            <div class="legend-item">
+                <div class="dot" style="background: #27ae60;"></div>
+                <span>结果 (Result)</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('cleaningCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Helper to draw grid
+        function drawGrid() {
+            ctx.strokeStyle = '#f8f8f8';
+            ctx.lineWidth = 1;
+            for (let i = 0; i < canvas.width; i += 20) {
+                ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, canvas.height); ctx.stroke();
+            }
+            for (let i = 0; i < canvas.height; i += 20) {
+                ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(canvas.width, i); ctx.stroke();
+            }
+        }
+
+        // Draw Arrow downwards
+        function drawDownArrow(x, y) {
+            ctx.fillStyle = "#95a5a6";
+            ctx.strokeStyle = "#95a5a6";
+            ctx.lineWidth = 4;
+            // Straight shaft
+            ctx.beginPath();
+            ctx.moveTo(x, y);
+            ctx.lineTo(x, y + 35);
+            ctx.stroke();
+            // Arrowhead
+            ctx.beginPath();
+            ctx.moveTo(x, y + 40);
+            ctx.lineTo(x - 12, y + 28); // Symmetrical
+            ctx.lineTo(x + 12, y + 28);
+            ctx.fill();
+        }
+
+        drawGrid();
+
+        // Data definition
+        const centerOffset = 220; // (800 - 360)/2
+        const startX = centerOffset;
+        const stepX = 60;
+
+        const pathOffsets = [
+            { x: 0, y: 0 },
+            { x: 1, y: -10 },
+            { x: 2, y: 5 },
+            { x: 2.5, y: -80 }, // Drift Start
+            { x: 3.0, y: -150 }, // Extreme Drift
+            { x: 3.5, y: -70 }, // Drift End
+            { x: 4, y: 0 },
+            { x: 5, y: 10 },
+            { x: 6, y: -5 }
+        ];
+
+        function getPoints(baseX, baseY) {
+            return pathOffsets.map(p => ({
+                x: baseX + p.x * stepX,
+                y: baseY + p.y
+            }));
+        }
+
+        // --- TOP SECTION: RAW ---
+        const rawPoints = getPoints(startX, 240);
+
+        // Title
+        ctx.fillStyle = "#333";
+        ctx.font = "bold 20px Microsoft YaHei";
+        ctx.textAlign = "center";
+        ctx.fillText("原始轨迹 (Raw Data)", 400, 50);
+
+        // Draw Raw Lines
+        ctx.beginPath();
+        ctx.moveTo(rawPoints[0].x, rawPoints[0].y);
+        rawPoints.forEach(p => ctx.lineTo(p.x, p.y));
+        ctx.strokeStyle = "#95a5a6";
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Highlight Drift
+        ctx.beginPath();
+        ctx.moveTo(rawPoints[2].x, rawPoints[2].y);
+        ctx.lineTo(rawPoints[3].x, rawPoints[3].y);
+        ctx.lineTo(rawPoints[4].x, rawPoints[4].y);
+        ctx.lineTo(rawPoints[5].x, rawPoints[5].y);
+        ctx.lineTo(rawPoints[6].x, rawPoints[6].y);
+        ctx.strokeStyle = "#e74c3c";
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        // Points
+        rawPoints.forEach((p, i) => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+            if (i >= 3 && i <= 5) {
+                ctx.fillStyle = "#e74c3c";
+            } else {
+                ctx.fillStyle = "#7f8c8d";
+            }
+            ctx.fill();
+        });
+
+        // Label: Noise Point
+        const peak = rawPoints[4];
+        // Draw straight line right
+        ctx.strokeStyle = "#e74c3c";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(peak.x + 15, peak.y); // Start bit away from point
+        ctx.lineTo(peak.x + 60, peak.y);
+        ctx.stroke();
+
+        ctx.fillStyle = "#e74c3c";
+        ctx.textAlign = "left";
+        ctx.font = "bold 16px Microsoft YaHei";
+        ctx.fillText("噪声点 (Noise)", peak.x + 65, peak.y + 5);
+
+        // "X" Mark
+        ctx.font = "bold 32px Arial";
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#c0392b";
+        ctx.fillText("×", peak.x, peak.y - 15);
+
+
+        // --- MIDDLE: ARROW ---
+        drawDownArrow(400, 340);
+
+        ctx.fillStyle = "#2c3e50";
+        ctx.font = "bold 16px Microsoft YaHei";
+        ctx.textAlign = "center";
+        ctx.fillText("算法去噪 (Denoise)", 400, 420);
+
+
+        // --- BOTTOM SECTION: CLEANED ---
+        const cleanBaseY = 530;
+        const cleanPoints = getPoints(startX, cleanBaseY);
+
+        const p2 = cleanPoints[2];
+        const p6 = cleanPoints[6];
+
+        // Title
+        ctx.fillStyle = "#333";
+        // ctx.font = "bold 20px Microsoft YaHei";
+        // ctx.fillText("输出：清洗后的平滑轨迹", 400, 480); 
+        // Simpler Title
+        ctx.font = "bold 20px Microsoft YaHei";
+        ctx.fillText("清洗结果 (Result)", 400, 480);
+
+        // Draw Final Line
+        ctx.beginPath();
+        ctx.moveTo(cleanPoints[0].x, cleanPoints[0].y);
+        ctx.lineTo(cleanPoints[1].x, cleanPoints[1].y);
+        ctx.lineTo(cleanPoints[2].x, cleanPoints[2].y);
+        ctx.lineTo(cleanPoints[6].x, cleanPoints[6].y);
+        ctx.lineTo(cleanPoints[7].x, cleanPoints[7].y);
+        ctx.lineTo(cleanPoints[8].x, cleanPoints[8].y);
+
+        ctx.strokeStyle = "#27ae60";
+        ctx.lineWidth = 4;
+        ctx.stroke();
+
+        // Points
+        const validIndices = [0, 1, 2, 6, 7, 8];
+        validIndices.forEach(i => {
+            const p = cleanPoints[i];
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 6, 0, Math.PI * 2);
+            ctx.fillStyle = "#27ae60";
+            ctx.fill();
+            ctx.strokeStyle = "#fff";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+        });
+
+        // Ghost
+        ctx.beginPath();
+        ctx.moveTo(p2.x, p2.y);
+        ctx.lineTo(cleanPoints[3].x, cleanPoints[3].y);
+        ctx.lineTo(cleanPoints[4].x, cleanPoints[4].y);
+        ctx.lineTo(cleanPoints[5].x, cleanPoints[5].y);
+        ctx.lineTo(p6.x, p6.y);
+        ctx.strokeStyle = "rgba(189, 195, 199, 0.4)";
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "#95a5a6";
+        ctx.font = "14px Microsoft YaHei";
+        ctx.textAlign = "center";
+        ctx.fillText("已剔除 (Deleted)", cleanPoints[4].x, cleanPoints[4].y + 20);
+
+    </script>
+</body>
+
+</html>

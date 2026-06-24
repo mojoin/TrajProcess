@@ -1,0 +1,304 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Alpha-Shape原理 (Square Field)</title>
+    <style>
+        body {
+            font-family: "Microsoft YaHei", sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #f1f5f9;
+            /* Slate-100 from React app */
+        }
+
+        .container {
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-top: 20px;
+            text-align: center;
+            border: 1px solid #e2e8f0;
+        }
+
+        h1 {
+            color: #1e293b;
+            margin-bottom: 20px;
+            font-weight: bold;
+        }
+
+        canvas {
+            border: 1px solid #cbd5e1;
+            background: #fff;
+            cursor: crosshair;
+        }
+
+        .legend {
+            margin-top: 20px;
+            text-align: left;
+            font-size: 14px;
+            color: #475569;
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 15px;
+            background: #f8fafc;
+            padding: 15px;
+            border-radius: 6px;
+            border: 1px solid #e2e8f0;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 50%;
+        }
+
+        .line {
+            width: 20px;
+            height: 3px;
+        }
+
+        .circle-outline {
+            width: 14px;
+            height: 14px;
+            border-radius: 50%;
+            border: 2px solid;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>第三步：Alpha-Shape 边界提取 (Alpha-Shape Extraction)</h1>
+        <canvas id="alphaCanvas" width="800" height="600"></canvas>
+
+        <div class="legend">
+            <div class="legend-item">
+                <div class="dot" style="background: #3b82f6;"></div>
+                <span>点集 (Points)</span>
+            </div>
+            <div class="legend-item">
+                <div class="circle-outline" style="border-color: #f59e0b; background: rgba(245, 158, 11, 0.2);"></div>
+                <span>滚球 (Rolling Ball)</span>
+            </div>
+            <div class="legend-item">
+                <div class="line" style="background: #ef4444;"></div>
+                <span>边缘探测 (Edge Detection)</span>
+            </div>
+            <div class="legend-item">
+                <div class="line" style="background: #10b981; height: 4px;"></div>
+                <span>边界提取 (Extraction)</span>
+            </div>
+        </div>
+        <div style="margin-top: 15px; color: #64748b; font-size: 12px;">
+            * 风格参考自 Root 目录算法演示 | Alpha R ≈ 3.5 × 平均点间距
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('alphaCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Grid (Style from React App)
+        function drawGrid() {
+            ctx.strokeStyle = '#f1f5f9';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            for (let x = 0; x <= canvas.width; x += 50) { ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); }
+            for (let y = 0; y <= canvas.height; y += 50) { ctx.moveTo(0, y); ctx.lineTo(canvas.width, y); }
+            ctx.stroke();
+        }
+
+        // Draw Square Field Dataset
+        // Parallel lines, some jitter, maybe a missing corner or irregular boundary to make it interesting
+        const points = [];
+        const rows = 8;
+        const cols = 10;
+        const spacingX = 50;
+        const spacingY = 50; // Row spacing
+        const startX = 150;
+        const startY = 130; // Moved down from 100
+
+        // Create a rectangular field with a "bite" taken out of top-right 
+        // to show Alpha Shape follows shape better than Convex Hull
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                // Cut out top-right corner (3x3)
+                if (r < 3 && c > 6) continue;
+
+                const px = startX + c * spacingX + (Math.random() * 6 - 3); // Slight jitter
+                const py = startY + r * spacingY + (Math.random() * 6 - 3);
+                points.push({ x: px, y: py, r: r, c: c });
+            }
+        }
+
+        drawGrid();
+
+        // 1. Draw All Points (Blue #3b82f6)
+        ctx.fillStyle = '#3b82f6';
+        points.forEach(p => {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+            ctx.fill();
+        });
+
+        // 2. Visualize Alpha Ball Logic
+        // R needs to be > spacing to bridge simple gaps. 
+        // Spacing is ~50. Let R = 45 (Wait, if R=45, Diameter=90. It bridges 50 easily. 
+        // But fits into 100 gap?
+        // Let's set R = 35. 2*R = 70. 
+        // Diagonal dist = sqrt(50^2+50^2) = 70.7. 
+        // So R=35 is tight for diagonals. Let's say R=40.
+        const alphaR = 40;
+
+        // Find boundary points manually for schematic drawing
+        // We want to draw the "Stuck Ball" on the "Bite" edge (concave corner)
+
+        // Identify key points for visualization
+        // Corner at (r=2, c=6) -> inner corner
+        // Point (r=0, c=6) is missing. The boundary goes (0,0)...(0,6) no wait, (0,0)..(0,6) stopped at c=6?
+        // Since r<3 && c>6 cut, row 0 ends at c=6. row 1 ends at 6. row 2 ends at 6.
+        // row 3 is full (c=0..9).
+        // So boundary goes down col 6 from r=0 to r=2, then right to col 9.
+        // The visual "Corner" is at r=2, c=7 (which exists in row 3).
+
+        // Let's visualize the "Bite" area.
+        // Point A: r=0, c=6 (Top edge of bite)
+        // Point B: r=2, c=6 (Inner corner of bite)
+        // Point C: r=3, c=7 (Start of full row)
+        // Actually, let's just picking specific visual points.
+
+        const pCorner = points.find(p => p.r === 2 && p.c === 6);
+        const pBelow = points.find(p => p.r === 3 && p.c === 6);
+        const pRight = points.find(p => p.r === 3 && p.c === 7);
+
+        // Draw the "Boundary Edges" (Detected) in Red (#ef4444)
+        // We'll draw the outline of the shape manually
+        ctx.beginPath();
+        // Top Edge
+        const pTopLeft = points.find(p => p.r === 0 && p.c === 0);
+        const pTopRight = points.find(p => p.r === 0 && p.c === 6);
+        ctx.moveTo(pTopLeft.x, pTopLeft.y);
+        ctx.lineTo(pTopRight.x, pTopRight.y);
+        // Down into the bite
+        const pBiteInner = points.find(p => p.r === 2 && p.c === 6);
+        ctx.lineTo(pBiteInner.x, pBiteInner.y);
+        // Across to right
+        // Actually, simpler manual path for visual clarity
+        // Just outlining the "Notched Box"
+
+        // Let's just simulate the Alpha Shape result polygon
+        ctx.strokeStyle = '#10b981'; // Green final
+        ctx.lineWidth = 4;
+        ctx.lineJoin = 'round';
+
+        const boundaryPath = [
+            { r: 0, c: 0 }, { r: 0, c: 6 }, { r: 2, c: 6 }, { r: 3, c: 6 }, { r: 3, c: 9 }, // The bite step
+            { r: 7, c: 9 }, { r: 7, c: 0 }, { r: 0, c: 0 }
+        ];
+
+        ctx.beginPath();
+        const startP = points.find(p => p.r === 0 && p.c === 0);
+        ctx.moveTo(startP.x, startP.y);
+
+        boundaryPath.forEach((coord, i) => {
+            if (i === 0) return;
+            const pt = points.find(p => p.r === coord.r && p.c === coord.c);
+            if (pt) ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.closePath();
+
+        // Fill slightly green
+        ctx.fillStyle = 'rgba(16, 185, 129, 0.1)';
+        ctx.fill();
+        ctx.stroke();
+
+        // 3. Draw "Detected Edges" in Red (showing the process overlays the final green)
+        // Just draw one segment prominently in red
+        const p1 = points.find(p => p.r === 0 && p.c === 3);
+        const p2 = points.find(p => p.r === 0 && p.c === 4);
+
+        ctx.beginPath();
+        ctx.moveTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ef4444'; // Red
+        ctx.stroke();
+
+        // 4. Draw Rolling Circle Logic
+        // Scene A: Ball rolling along the top edge
+        const ballX = (p1.x + p2.x) / 2;
+        const ballY = p1.y - Math.sqrt(alphaR * alphaR - 25 * 25); // Simple calc for center
+
+        ctx.beginPath();
+        ctx.arc(ballX, ballY, alphaR, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.2)'; // Orange transparent
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Highlight connecting points
+        ctx.fillStyle = '#ef4444'; // Red highlight points
+        ctx.beginPath(); ctx.arc(p1.x, p1.y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(p2.x, p2.y, 4, 0, Math.PI * 2); ctx.fill();
+
+        // Label
+        ctx.fillStyle = "#f59e0b";
+        ctx.font = "bold 14px Microsoft YaHei";
+        ctx.fillText("滚球 (Radius R)", ballX - 30, ballY - alphaR - 10);
+
+
+        // Scene B: Ball entering the concave corner (The bite)
+        // Between (r=0, c=6) and (r=3, c=9)? No, too far.
+        // The bite is sharp 90 degrees.
+        // Show ball resting at the corner (r=0, c=6) and (r=2,c=6)
+
+        const pCornerTop = points.find(p => p.r === 0 && p.c === 6);
+        const pCornerBot = points.find(p => p.r === 2 && p.c === 6); // Vertical edge of bite
+
+        // Draw edges
+        ctx.beginPath();
+        ctx.moveTo(pCornerTop.x, pCornerTop.y);
+        ctx.lineTo(pCornerBot.x, pCornerBot.y);
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = '#ef4444';
+        ctx.stroke();
+
+        // Draw One more ball "Stuck" on the corner
+        // Imagine the ball rolling around the corner pCornerBot
+        // It pivots around the point.
+
+        const pivotP = pCornerBot;
+        ctx.beginPath();
+        ctx.arc(pivotP.x + alphaR / 1.4, pivotP.y - alphaR / 1.4, alphaR, 0, Math.PI * 2); // Roughly placed
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.1)';
+        ctx.fill();
+        ctx.strokeStyle = '#f59e0b';
+        ctx.setLineDash([4, 4]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "12px Microsoft YaHei";
+        ctx.fillText("沿边缘滚动探测", ballX + 60, ballY);
+
+        // Annotate "Square Field"
+        ctx.fillStyle = "#1e293b";
+        ctx.font = "bold 18px Microsoft YaHei";
+        ctx.fillText("边界提取 (Extraction)", 300, 30); // Moved title up to 30
+
+    </script>
+</body>
+
+</html>
